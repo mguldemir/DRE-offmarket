@@ -33,7 +33,8 @@ const COUNTY_UIDS: Record<string, string> = {
 // BS&A exposes a search API that returns JSON for delinquent tax records
 async function searchBSA(
   uid: string,
-  searchText: string
+  searchText: string,
+  debug?: boolean
 ): Promise<BSASearchResult[]> {
   const url = `${BSA_BASE}/OnlinePayment/OnlinePaymentSearch`;
   const params = new URLSearchParams({
@@ -43,7 +44,8 @@ async function searchBSA(
     SearchBy: "0", // search by parcel
   });
 
-  const res = await fetch(`${url}?${params.toString()}`, {
+  const fullUrl = `${url}?${params.toString()}`;
+  const res = await fetch(fullUrl, {
     headers: {
       Accept: "application/json, text/html",
       "User-Agent": "DRE-OffMarket/1.0",
@@ -51,6 +53,9 @@ async function searchBSA(
   });
 
   if (!res.ok) {
+    if (debug) {
+      console.error(`[BSA] ${fullUrl} -> HTTP ${res.status} ${res.statusText}`);
+    }
     throw new Error(`BS&A search failed: ${res.status}`);
   }
 
@@ -58,12 +63,27 @@ async function searchBSA(
 
   // BS&A may return HTML or JSON depending on the endpoint
   if (contentType.includes("application/json")) {
-    return res.json();
+    const json = await res.json();
+    if (debug) {
+      console.log(
+        `[BSA] ${fullUrl} -> HTTP ${res.status}, content-type=${contentType}, ` +
+          `parsed ${Array.isArray(json) ? json.length : "non-array"} JSON result(s)`
+      );
+    }
+    return json;
   }
 
   // If HTML, parse the table rows
   const html = await res.text();
-  return parseBSAHtml(html);
+  const parsed = parseBSAHtml(html);
+  if (debug) {
+    console.log(
+      `[BSA] ${fullUrl} -> HTTP ${res.status}, content-type=${contentType}, ` +
+        `html length=${html.length}, parsed ${parsed.length} row(s). ` +
+        `Body preview: ${html.slice(0, 300).replace(/\s+/g, " ")}`
+    );
+  }
+  return parsed;
 }
 
 function parseBSAHtml(html: string): BSASearchResult[] {
@@ -139,10 +159,13 @@ export async function fetchDelinquentParcels(
   ];
 
   const seen = new Set<string>();
+  console.log(`[BSA] Starting delinquent search for ${county.toUpperCase()} (uid=${uid})`);
 
-  for (const term of searchTerms) {
+  for (const [i, term] of searchTerms.entries()) {
     try {
-      const results = await searchBSA(uid, term);
+      // Log full request/response details for the first term only, to see
+      // what BS&A is actually returning without flooding the console.
+      const results = await searchBSA(uid, term, i === 0);
       for (const r of results) {
         const pid = r.ParcelNumber;
         if (!pid || seen.has(pid)) continue;
@@ -163,11 +186,15 @@ export async function fetchDelinquentParcels(
 
       // Rate limit — be respectful
       await new Promise((r) => setTimeout(r, 500));
-    } catch {
-      // Skip failed searches, continue with next term
+    } catch (err) {
+      console.error(`[BSA] ${county.toUpperCase()} search term "${term}" failed:`, err);
       continue;
     }
   }
+
+  console.log(
+    `[BSA] ${county.toUpperCase()} delinquent search done: ${records.length} record(s) found`
+  );
 
   return records;
 }
