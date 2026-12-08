@@ -1,12 +1,10 @@
 import { SupabaseClient } from "@supabase/supabase-js";
 import { computeDealScore } from "@/lib/scoring/dealScoreV2";
-import { isDnc, hasRecentOutreach, enqueueOutreach } from "@/lib/outreach";
 
 interface AgentResult {
   propertiesScored: number;
   newHot: number;
   alertsCreated: number;
-  outreachQueued: number;
   errors: string[];
 }
 
@@ -17,7 +15,6 @@ export async function runDealHunterAgent(
     propertiesScored: 0,
     newHot: 0,
     alertsCreated: 0,
-    outreachQueued: 0,
     errors: [],
   };
 
@@ -71,6 +68,12 @@ export async function runDealHunterAgent(
         updateData.first_hot_at = new Date().toISOString();
       }
 
+      // Newly HOT properties go to research_pending for manual review —
+      // never auto-queued for outreach. Don't overwrite further-along statuses.
+      if (isNowHot && !wasHot && !prop.lead_status) {
+        updateData.lead_status = "research_pending";
+      }
+
       await supabase.from("properties").update(updateData).eq("id", prop.id);
       result.propertiesScored++;
 
@@ -84,9 +87,6 @@ export async function runDealHunterAgent(
           alert_type: "newly_hot",
         });
         result.alertsCreated++;
-
-        // 7. Auto-queue outreach
-        await autoQueueOutreach(supabase, prop.id, result);
       }
     } catch (err) {
       result.errors.push(`Error scoring ${prop.id}: ${err}`);
@@ -94,52 +94,4 @@ export async function runDealHunterAgent(
   }
 
   return result;
-}
-
-async function autoQueueOutreach(
-  supabase: SupabaseClient,
-  propertyId: string,
-  result: AgentResult
-): Promise<void> {
-  // Ensure owner contact exists
-  const { data: contacts } = await supabase
-    .from("owner_contacts")
-    .select("id, phone, email, mailing_address_std")
-    .eq("property_id", propertyId)
-    .limit(1);
-
-  const contact = contacts?.[0];
-  if (!contact) {
-    result.errors.push(`No owner contact for property ${propertyId}`);
-    return;
-  }
-
-  // Check DNC
-  const blocked = await isDnc(supabase, contact);
-  if (blocked) return;
-
-  // Always queue direct mail
-  const hasRecentMail = await hasRecentOutreach(supabase, propertyId, "direct_mail");
-  if (!hasRecentMail) {
-    await enqueueOutreach(supabase, propertyId, contact.id, "direct_mail");
-    result.outreachQueued++;
-  }
-
-  // Queue SMS if phone exists
-  if (contact.phone) {
-    const hasRecentSms = await hasRecentOutreach(supabase, propertyId, "sms");
-    if (!hasRecentSms) {
-      await enqueueOutreach(supabase, propertyId, contact.id, "sms");
-      result.outreachQueued++;
-    }
-  }
-
-  // Update lead status
-  await supabase
-    .from("properties")
-    .update({
-      lead_status: "queued",
-      last_outreach_at: new Date().toISOString(),
-    })
-    .eq("id", propertyId);
 }
