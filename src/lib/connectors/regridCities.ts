@@ -192,12 +192,23 @@ export async function fetchRegridCityParcels(
     } catch (err) {
       if (offset === 0) {
         // If residential filter fails, fall back to all parcels in city
-        const simpleWhere =
-          `state_abbr='MI' AND county='Livingston' AND ` +
-          `(situs_city='${cityLower}' OR city2='${city}' OR city='${cityLower}')`;
-        data = await queryPage(offset, simpleWhere);
+        try {
+          const simpleWhere =
+            `state_abbr='MI' AND county='Livingston' AND ` +
+            `(situs_city='${cityLower}' OR city2='${city}' OR city='${cityLower}')`;
+          data = await queryPage(offset, simpleWhere);
+        } catch (fallbackErr) {
+          console.error(`Regrid fetch failed for ${city} at offset 0:`, fallbackErr);
+          break; // nothing fetched yet — return empty array
+        }
       } else {
-        throw err;
+        // Likely quota/rate limit hit mid-pagination — keep what we already have
+        // instead of discarding the whole batch.
+        console.error(
+          `Regrid fetch failed for ${city} at offset ${offset}, keeping ${parcels.length} parcels fetched so far:`,
+          err
+        );
+        break;
       }
     }
 
