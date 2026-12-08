@@ -16,11 +16,14 @@ export async function POST(req: NextRequest) {
   const records = parsePropStreamCsv(csvText);
   const supabase = createServiceClient();
 
+  // Sanitize filename: strip non-ASCII chars that break ByteString conversion
+  const filename = file.name.replace(/[^\x20-\x7E]/g, '_');
+
   // Create import record
   const { data: importRow, error: importErr } = await supabase
     .from("propstream_imports")
     .insert({
-      filename: file.name,
+      filename,
       row_count: records.length,
       raw_mapping: {},
     })
