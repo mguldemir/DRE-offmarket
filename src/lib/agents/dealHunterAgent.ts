@@ -69,8 +69,10 @@ export async function runDealHunterAgent(
       }
 
       // Newly HOT properties go to research_pending for manual review —
-      // never auto-queued for outreach. Don't overwrite further-along statuses.
-      if (isNowHot && !wasHot && !prop.lead_status) {
+      // never auto-queued for outreach. lead_status defaults to 'new' (not
+      // null) in the schema, so only advance it from that untouched default;
+      // never overwrite a status a human has already moved further along.
+      if (isNowHot && !wasHot && prop.lead_status === "new") {
         updateData.lead_status = "research_pending";
       }
 
