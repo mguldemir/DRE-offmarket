@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
-import { parsePropStreamCsv } from "@/lib/adapters/propstreamCsvAdapter";
+import {
+  parsePropStreamCsv,
+  mapForeclosureStatusToSignalType,
+} from "@/lib/adapters/propstreamCsvAdapter";
 import { normalizeAddress } from "@/lib/address";
 
 export async function POST(req: NextRequest) {
@@ -40,6 +43,25 @@ export async function POST(req: NextRequest) {
   let matched = 0;
   let created = 0;
   let errors = 0;
+
+  // Avoid piling up duplicate signal rows when the same file (or an
+  // updated export for the same properties) is imported more than once.
+  async function insertSignalIfNew(propertyId: string, signalType: string) {
+    const { data: existingSignal } = await supabase
+      .from("tax_signals")
+      .select("id")
+      .eq("property_id", propertyId)
+      .eq("signal_type", signalType)
+      .limit(1);
+    if (existingSignal && existingSignal.length > 0) return;
+
+    await supabase.from("tax_signals").insert({
+      property_id: propertyId,
+      signal_type: signalType,
+      source_name: "propstream",
+      source_run_date: new Date().toISOString().split("T")[0],
+    });
+  }
 
   for (const rec of records) {
     try {
@@ -110,12 +132,17 @@ export async function POST(req: NextRequest) {
 
       // Create tax signal if tax delinquent
       if (rec.tax_delinquent) {
-        await supabase.from("tax_signals").insert({
-          property_id: propertyId,
-          signal_type: "tax_delinquent_list",
-          source_name: "propstream",
-          source_run_date: new Date().toISOString().split("T")[0],
-        });
+        await insertSignalIfNew(propertyId, "tax_delinquent_list");
+      }
+
+      // Create tax signal from any reported foreclosure/auction status —
+      // previously foreclosure_status was stored on propstream_records but
+      // never turned into a tax_signals row, so it never fed deal scoring.
+      const foreclosureSignalType = mapForeclosureStatusToSignalType(
+        rec.foreclosure_status
+      );
+      if (foreclosureSignalType) {
+        await insertSignalIfNew(propertyId, foreclosureSignalType);
       }
 
       // Upsert owner contact

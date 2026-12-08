@@ -49,6 +49,36 @@ function toNum(val: string | null): number | null {
   return isNaN(n) ? null : n;
 }
 
+// Maps a free-text foreclosure/auction status (PropWire's "Status" column,
+// or similar from other sources) to one of the signal_type keys the scoring
+// engine (dealScoreV2.ts DISTRESS_SCORES) recognizes. Returns null if the
+// status is blank — distinguishing "no distress reported" from "distress
+// reported but of an unrecognized kind" (which still scores as a generic
+// foreclosure_signal rather than being silently dropped).
+export function mapForeclosureStatusToSignalType(
+  status: string | null
+): string | null {
+  if (!status) return null;
+  const s = status.toLowerCase();
+  if (s.includes("show cause") || s.includes("show-cause")) return "show_cause_notice";
+  if (
+    s.includes("pre-foreclosure") ||
+    s.includes("preforeclosure") ||
+    s.includes("lis pendens") ||
+    s.includes("notice of default") ||
+    s === "nod"
+  ) {
+    return "pre_foreclosure";
+  }
+  if (s.includes("forfeit")) return "forfeited_notice";
+  if (s.includes("tax") && (s.includes("delinq") || s.includes("default") || s.includes("lien"))) {
+    return "tax_delinquent_list";
+  }
+  // Any other non-blank foreclosure/auction status (e.g. "AUCTION", "REO")
+  // still indicates distress — score it generically rather than drop it.
+  return "foreclosure_signal";
+}
+
 function buildOwnerName(row: Record<string, string>): string | null {
   // PropWire splits owner into first + last
   const first = findCol(row, "Owner1FirstName", "Owner 1 First Name");
