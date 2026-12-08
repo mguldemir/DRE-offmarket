@@ -7,6 +7,7 @@ export interface PropStreamRecord {
   city: string | null;
   state: string | null;
   zip: string | null;
+  county: string | null;
   parcel_id: string | null;
   equity_percent: number | null;
   estimated_value: number | null;
@@ -68,6 +69,19 @@ function buildMailingAddress(row: Record<string, string>): string | null {
   return findCol(row, "MailingAddress", "MailingFullAddress", "OwnerAddress");
 }
 
+// Just the mailing street line (no city/state/zip) — used to compare against
+// the property's own street address to determine absentee-owner status.
+function mailingStreet(row: Record<string, string>): string | null {
+  return findCol(
+    row,
+    "OwnerMailingAddress",
+    "Owner Mailing Address",
+    "MailingAddress",
+    "MailingFullAddress",
+    "OwnerAddress"
+  );
+}
+
 export function parsePropStreamCsv(csvText: string): PropStreamRecord[] {
   const parsed = Papa.parse<Record<string, string>>(csvText, {
     header: true,
@@ -84,11 +98,28 @@ export function parsePropStreamCsv(csvText: string): PropStreamRecord[] {
     // PropWire: "Vacant?" (with question mark) — normalize via findCol which strips punctuation
     const vacantRaw = findCol(row, "Vacant?", "Vacant");
 
-    // Absentee: PropWire doesn't have a direct column; derive from owner_occupied inverse
     const ownerOccRaw = findCol(row, "OwnerOccupied", "Owner Occupied");
     const ownerOcc = toBool(ownerOccRaw);
+
+    // Absentee owner: PropWire's own "Owner Occupied" column is often blank and
+    // isn't a reliable absentee signal on its own (e.g. condo/investment units
+    // where the mailing address is the property itself). Prefer comparing the
+    // owner's mailing street against the property street — this matches what
+    // PropWire's own "Absentee Owner" search filter is based on. Fall back to
+    // an explicit absentee column, then to the owner_occupied inverse, only
+    // when there's no mailing address to compare.
     const absenteeRaw = findCol(row, "AbsenteeOwner", "Absentee");
-    const absentee = absenteeRaw ? toBool(absenteeRaw) : ownerOcc === false ? true : null;
+    const mailStreet = mailingStreet(row);
+    let absentee: boolean | null;
+    if (absenteeRaw) {
+      absentee = toBool(absenteeRaw);
+    } else if (mailStreet) {
+      absentee = normalizeAddress(mailStreet) !== normalizeAddress(address_raw);
+    } else if (ownerOcc === false) {
+      absentee = true;
+    } else {
+      absentee = null;
+    }
 
     // Equity: PropWire uses "Estimated Equity Percent"
     const equityRaw = findCol(
@@ -104,8 +135,9 @@ export function parsePropStreamCsv(csvText: string): PropStreamRecord[] {
       address_raw,
       address_std: normalizeAddress(address_raw),
       city: findCol(row, "City", "SitusCity", "PropertyCity"),
-      state: findCol(row, "State", "SitusState", "PropertyState") || "MI",
+      state: findCol(row, "State", "SitusState", "PropertyState"),
       zip: findCol(row, "Zip", "ZipCode", "SitusZip", "PropertyZip"),
+      county: findCol(row, "County", "SitusCounty", "PropertyCounty"),
       parcel_id: findCol(row, "APN", "ParcelNumber", "ParcelID"),
       equity_percent: toNum(equityRaw),
       estimated_value: toNum(

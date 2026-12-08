@@ -40,7 +40,7 @@ export default function PropStreamImport() {
 
       <form onSubmit={handleSubmit} className="bg-white border rounded-lg p-6 space-y-4">
         <div>
-          <label className="block text-sm font-medium mb-1">County</label>
+          <label className="block text-sm font-medium mb-1">County (fallback)</label>
           <select
             value={county}
             onChange={(e) => setCounty(e.target.value)}
@@ -50,6 +50,10 @@ export default function PropStreamImport() {
             <option value="OAKLAND">Oakland</option>
             <option value="LIVINGSTON">Livingston</option>
           </select>
+          <p className="text-xs text-gray-500 mt-1">
+            Used only if the CSV has no County column. If the file includes one
+            (e.g. a PropWire export for any state/county), that value is used instead.
+          </p>
         </div>
 
         <div>

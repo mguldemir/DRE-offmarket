@@ -43,11 +43,16 @@ export async function POST(req: NextRequest) {
 
   for (const rec of records) {
     try {
+      // Prefer the county the CSV itself reports (PropWire/PropStream exports
+      // carry their own County column) over the form's dropdown default, since
+      // a single file can span counties outside the Michigan-only dropdown.
+      const effectiveCounty = (rec.county || county).toUpperCase();
+
       // Upsert property
       const { data: existing } = await supabase
         .from("properties")
         .select("id")
-        .eq("county", county.toUpperCase())
+        .eq("county", effectiveCounty)
         .eq("address_std", rec.address_std)
         .limit(1);
 
@@ -64,7 +69,7 @@ export async function POST(req: NextRequest) {
         const { data: newProp, error: propErr } = await supabase
           .from("properties")
           .insert({
-            county: county.toUpperCase(),
+            county: effectiveCounty,
             parcel_id: rec.parcel_id,
             address_raw: rec.address_raw,
             address_std: rec.address_std,
